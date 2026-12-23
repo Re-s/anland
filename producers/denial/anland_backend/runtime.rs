@@ -570,7 +570,33 @@ pub(crate) fn run(options: Options) -> Result<(), Box<dyn Error>> {
             .unwrap_or(denial_core::topology::SCALE_BASE),
         options.output_config.clone(),
     )?;
-    let portal = PortalIpcServer::start(settings.as_ref().unwrap().theme_snapshot())?;
+    // The portal worker's emulated-input requests reach this loop's runtime
+    // events through the same channel the Wayland session installs.
+    let (portal_commands, portal_command_source) =
+        smithay::reexports::calloop::channel::channel::<crate::portal_ipc::PortalCommand>();
+    event_loop
+        .handle()
+        .insert_source(
+            portal_command_source,
+            |event, _, state: &mut RuntimeState| {
+                let smithay::reexports::calloop::channel::Event::Msg(command) = event else {
+                    return;
+                };
+                use crate::portal_ipc::PortalCommand;
+                match command {
+                    PortalCommand::Eis(command) => {
+                        if state.wayland.is_some() {
+                            wayland_frontend::eis_command(state, command);
+                        }
+                    }
+                    PortalCommand::Inhibit { inhibits } => state.set_portal_inhibits(inhibits),
+                    PortalCommand::UserActivity => state.note_portal_user_activity(),
+                }
+            },
+        )
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let portal =
+        PortalIpcServer::start(settings.as_ref().unwrap().theme_snapshot(), portal_commands)?;
     let (control, source) = OutputControlServer::start(
         scale.state(None),
         settings.as_ref().unwrap().revision(),
@@ -602,6 +628,22 @@ pub(crate) fn run(options: Options) -> Result<(), Box<dyn Error>> {
                             "Anland UI development control is not wired",
                         )))
                     }
+                    ControlEvent::RecordShortcut(request) => {
+                        if let Some(frontend) = state.wayland.as_mut() {
+                            frontend.start_shortcut_recording(request);
+                        }
+                    }
+                    ControlEvent::RefreshHold {
+                        holder,
+                        millihertz,
+                        owner,
+                    } => state.receive_control(ControlEvent::RefreshHold {
+                        holder,
+                        millihertz,
+                        owner,
+                    }),
+                    ControlEvent::ReapplyGamma => state.receive_control(ControlEvent::ReapplyGamma),
+                    ControlEvent::Windows(reply) => state.receive_control(ControlEvent::Windows(reply)),
                     ControlEvent::SoftwareDimming(request) => {
                         let (_, reply) = request.into_parts();
                         let _ = reply.send(Err(OutputControlFailure::new(
@@ -617,6 +659,12 @@ pub(crate) fn run(options: Options) -> Result<(), Box<dyn Error>> {
                             match request.command {
                                 ShellControlCommand::OpenWallpaper => {
                                     state.queue_shell_action(wire::ShellAction::Wallpaper, None)
+                                }
+                                ShellControlCommand::EditLockScreen => {
+                                    state.queue_shell_action(
+                                        wire::ShellAction::LockScreenEditor,
+                                        None,
+                                    )
                                 }
                             }
                             request.reply(Ok(()));
@@ -1301,7 +1349,7 @@ pub(crate) fn run(options: Options) -> Result<(), Box<dyn Error>> {
                 if let Some(tick) = progress.frame_tick
                     && let Some(frontend) = events.wayland.as_mut()
                 {
-                    frontend.frame_tick(tick)?;
+                    frontend.frame_tick(tick, None, false)?;
                 }
                 for error in progress.errors {
                     warn!(%error, "Anland output stopped; retiring native pool");

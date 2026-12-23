@@ -221,12 +221,13 @@ impl CaptureState {
                         &mut graphics.renderer,
                         buffer,
                         plan.pool.output,
+                        crate::frame_scheduler::FrameCursor::Absent,
                         timestamp,
                         || runtime.retain_output(plan.pool.output, source.index),
                     )?;
                 }
                 if let Some(request) = self.live_request.take()
-                    && let Some(manager) = self.manager.as_ref()
+                    && let Some(manager) = self.manager.as_mut()
                 {
                     let mut composite = composite_source(plan, buffer)?;
                     // The common screenshot compositor waits for its GPU read.

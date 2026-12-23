@@ -240,9 +240,9 @@ package_all() {
     reported=$("$runtime/wm/deniald" --version) || die 'version inspection failed'
     [[ $reported == *"$DENIAL_VERSION"* ]] || die 'stale Denial binary'
     if [[ $ANLAND_WITH_DE == 1 ]]; then
-        for app in settings:denial-settings polkit:denial-app plugins:denial-plugin-manager; do
-            check_elf "$runtime/desktop/${app%%:*}/lib/libapp.so"
-            run "$runtime/desktop/${app%%:*}/${app#*:}" --bundle "$runtime/desktop/${app%%:*}" --engine "$runtime/flutter/lib/libflutter_engine.so" --check
+        # 0.7.7: GPUI Settings/Polkit and the plugin manager, no Flutter bundles.
+        for name in settings polkit denial-plugins; do
+            check_elf "$runtime/desktop/native/$name"
         done
         run "$runtime/desktop/native/denial-plugins" --help
     fi

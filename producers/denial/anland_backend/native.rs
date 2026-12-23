@@ -204,6 +204,7 @@ impl ImportedPool {
                 selected: None,
             },
             transfers: self.buffers.iter().map(|_| None).collect(),
+            overlays: self.buffers.iter().map(|_| None).collect(),
             dmabufs: self
                 .buffers
                 .iter()

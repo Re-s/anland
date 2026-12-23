@@ -11,7 +11,7 @@ bin=$(dirname -- "$launcher")
 prefix=$(dirname -- "$bin")
 base="$prefix/lib/denial-anland/wm"
 bundle="$base/shell"
-desktop="$prefix/lib/denial-anland/desktop"
+desktop="$prefix/lib/denial-anland/desktop" # 0.7.7: GPUI binaries + plugin kit
 mode=run
 full=1
 original_args=("$@")
@@ -39,14 +39,10 @@ for file in "$base/deniald" "$base/libdisplay_producer.so" "$base/libanland_deni
 done
 [[ -x "$base/deniald" && -d "$bundle/data/flutter_assets" ]] || fail 'Incomplete compositor/shell installation.'
 if [[ $full == 1 ]]; then
-    for file in "$bin/denial-settings" "$bin/denial-polkit-agent" "$bin/denial-portal" "$bin/denial-plugins" "$bin/denial-plugin-manager"; do
+    # 0.7.7: Settings/Welcome, the Polkit agent and the plugin manager are one
+    # GPUI build from denial-apps; denial-portal ships with the compositor.
+    for file in "$bin/denial-settings" "$bin/denial-polkit-agent" "$bin/denial-portal" "$bin/denial-plugins"; do
         [[ -x "$file" ]] || fail 'The full desktop requires denial-desktop; install it or use --wm-only.'
-    done
-    for app in settings polkit plugins; do
-        for file in "$desktop/$app/lib/libapp.so" "$desktop/$app/lib/libflutter_engine.so" "$desktop/$app/data/icudtl.dat"; do
-            [[ -r "$file" ]] || fail "Incomplete denial-desktop bundle: $file"
-        done
-        [[ -d "$desktop/$app/data/flutter_assets" ]] || fail "Missing desktop assets: $app"
     done
 fi
 for file in "$base/deniald" "$base/libanland_denial_bridge.so" "$bundle/lib/libflutter_engine.so"; do

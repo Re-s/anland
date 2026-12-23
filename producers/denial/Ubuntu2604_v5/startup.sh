@@ -96,7 +96,8 @@ if ((full)); then
     for file in \
         "$base/denial-settings" \
         "$base/denial-polkit-agent" \
-        "$base/denial-portal"; do
+        "$base/denial-portal" \
+        "$base/denial-plugins"; do
         [[ -x "$file" ]] || fail "the full desktop needs $file; use --wm-only otherwise"
     done
 fi

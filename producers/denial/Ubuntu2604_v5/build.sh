@@ -421,14 +421,15 @@ build_denial() {
     export DENIAL_PC_PACKAGE_INPUT_ROOT="$PACKAGE_INPUT"
     export DENIAL_PC_BUNDLE="$PACKAGE_INPUT/bundle"
     export DENIAL_PC_BUNDLE_ASSEMBLY="$PACKAGE_INPUT/flutter-release"
-    export DENIAL_PC_SETTINGS_BUNDLE="$SRC/settings_app/build/linux/arm64/release/bundle"
-    export DENIAL_PC_PLUGIN_MANAGER_BUNDLE="$SRC/plugin_manager_app/build/linux/arm64/release/bundle"
-    export DENIAL_PC_POLKIT_BUNDLE="$SRC/polkit_app/build/linux/arm64/release/bundle"
+    # 0.7.7 builds Settings/Polkit/plugin-manager through tools/denial-settings
+    # (denial-apps + gpui); the old settings_app/polkit_app Flutter bundles are
+    # gone. The compositor build needs the staged Anland bridge libraries.
+    export ANLAND_DENIAL_LIB_DIR="$BUILD/native/usr/lib"
     export DENIAL_PC_XWAYLAND=1
 
     log 'bootstrapping the Flutter SDK and Rust dependencies'
     "$SRC/$DENIAL_PC_TOOL" bootstrap >&2
-    log 'building engine, shell, desktop applications and compositor'
+    log 'building engine, shell, Settings/Polkit and compositor'
     "$SRC/$DENIAL_PC_TOOL" build >&2
 }
 
@@ -486,9 +487,9 @@ stage_packages() {
     # The pinned release is identified by its immutable commit even when an
     # offline checkout has no tags. Other revisions retain upstream's
     # development version unless the caller supplies an explicit override.
-    if [[ "$DENIAL_REV" == d65792d4309a93f2a4877bfc16bc96df6151506c \
+    if [[ "$DENIAL_REV" == b6e73218cd08fccec245b500f27d2e156e3f0633 \
         && ! ${DENIAL_PACKAGE_VERSION+x} ]]; then
-        export DENIAL_PACKAGE_VERSION=0.6.0
+        export DENIAL_PACKAGE_VERSION=0.7.7
     fi
     if [[ -n "${DENIAL_VERSION_BASE_TAG:-}" ]]; then
         export DENIAL_VERSION_BASE_TAG
@@ -501,6 +502,10 @@ stage_packages() {
     install -m 0755 "$ANLAND_DENIAL_LIB_DIR/libanland_denial_bridge.so" "$root/usr/lib/"
     install -m 0755 "$ANLAND_DENIAL_LIB_DIR/libdisplay_producer.so" "$root/usr/lib/"
     install -m 0755 "$SCRIPT_DIR/startup.sh" "$root/usr/bin/denial-anland"
+    # 0.7.7's session entry is /usr/bin/denial-session; the container start
+    # scripts and display managers keep calling denial-anland. Point both at
+    # the same launcher so an in-place update keeps working.
+    ln -s denial-anland "$root/usr/bin/denial-session"
 
     # The payload inventory and checksum sidecars are written by the staging
     # tool before the Anland files are added. Rebuild them so the packaged

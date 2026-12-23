@@ -1002,8 +1002,7 @@ fetch_dependencies() {
     local manifest app
     local manifests=(compositor) apps=(packages/denial_flutter_sdk dart_shell)
     if [[ $ANLAND_WITH_DE == 1 ]]; then
-        manifests+=(native_app)
-        apps+=(plugins/denial_desktop settings_app polkit_app packages/denial_sdk packages/denial_plugin_manager plugin_manager_app)
+        apps+=(plugins/denial_desktop)
     fi
     for manifest in "${manifests[@]}"; do
         run cargo fetch --manifest-path "$SOURCE/$manifest/Cargo.toml" --locked --target aarch64-unknown-linux-gnu "${network[@]}"
@@ -1032,7 +1031,10 @@ build_native() {
         -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib '-DCMAKE_INSTALL_RPATH=$ORIGIN'
     run cmake --build "$BUILD/bridge" --parallel "$JOBS"
     run env DESTDIR="$BUILD/native" cmake --install "$BUILD/bridge"
-    run cargo build --manifest-path "$SOURCE/compositor/Cargo.toml" --release --locked --offline \
+    # 0.7.7's compositor/build.rs reads ANLAND_DENIAL_LIB_DIR to link the
+    # bridge and embed $ORIGIN rpath; it validates both libraries exist.
+    run env ANLAND_DENIAL_LIB_DIR="$BUILD/native/usr/lib" \
+        cargo build --manifest-path "$SOURCE/compositor/Cargo.toml" --release --locked --offline \
         --jobs "$JOBS" --features anland --bin deniald --bin denialctl
 }
 build_aot() {
@@ -1045,14 +1047,15 @@ build_aot() {
     check_elf "$BUILD/$app/lib/libapp.so"
 }
 build_desktop() {
-    log 'Build native app runner, Polkit, portal and Plugin Manager'
-    run cargo build --manifest-path "$SOURCE/native_app/Cargo.toml" --release --locked --offline --jobs "$JOBS"
+    log 'Build Settings, Polkit, portal and Plugin Manager (0.7.7 toolchain)'
+    # 0.7.7 dropped the standalone polkit/native_app crates: the Polkit agent
+    # and the plugin manager now build with Settings from denial-apps through
+    # tools/denial-settings. denial-portal still builds in the compositor run.
+    run env DENIAL_BUILD_JOBS="$JOBS" DENIAL_SETTINGS_TARGET="$BUILD/settings-target" \
+        "$SOURCE/tools/denial-settings" build
     run cargo build --manifest-path "$SOURCE/compositor/Cargo.toml" --release --locked --offline --jobs "$JOBS" \
-        -p denial -p denial-polkit-agent -p denial-portal --features anland --bin denial-polkit-agent --bin denial-portal
-    local app name input="$BUILD/kit-input" release="$BUILD/kit-input/prebuilt/flutter-engine/linux-arm64-release"
-    for app in settings_app polkit_app plugin_manager_app; do build_aot "$app"; done
-    in_dir "$SOURCE/packages/denial_plugin_manager" "$ENGINE/dart-sdk/bin/dart" compile exe \
-        bin/denial_plugins.dart "--output=$BUILD/denial-plugins"
+        -p denial -p denial-portal --features anland --bin denial-portal
+    local input="$BUILD/kit-input" release="$BUILD/kit-input/prebuilt/flutter-engine/linux-arm64-release"
     # Upstream's runtime build-kit format is generated, not a hand-maintained source lock.
     run rm -rf -- "$input" "$BUILD/plugin-build-kit"
     run mkdir -p "$release"
@@ -1061,10 +1064,10 @@ build_desktop() {
     run install -m644 "$ENGINE_SOURCES" "$input/prebuilt/flutter-engine/SOURCE_LOCK.json"
     printf '%s  libflutter_engine.so\n' "$ENGINE_SHA256" > "$release/libflutter_engine.so.sha256" || die 'engine metadata failed'
     for name in LICENSE.flutter LICENSE.third_party; do
-        run install -m644 "$SOURCE/prebuilt/flutter-engine/linux-x64-release/$name" "$release/$name"
+        run install -m644 "$SOURCE/prebuilt/flutter-engine/linux-arm64-release/$name" "$release/$name"
     done
     # The relocatable plugin tool must use the same no-GTK asset target.
-    run python3 "$FLUTTER_EMBEDDER/prepare-denial-plugin-kit" --source-root "$input" --source-revision "$DENIAL_REV" \
+    run python3 "$SOURCE/tools/prepare-denial-plugin-kit" --source-root "$input" --source-revision "$DENIAL_REV" \
         --flutter-root "$FLUTTER_EMBEDDER" --flutter-revision "$FLUTTER_REV" --engine-root "$(dirname -- "$(dirname -- "$ENGINE")")" \
         --engine-source-root "$FLUTTER/engine" --engine-target "${ENGINE##*/}" --platform linux-arm64 --output "$BUILD/plugin-build-kit"
 }
@@ -1193,13 +1196,11 @@ package_all() {
     run "$BUILD/package-check/usr/bin/denial" --help
     run "$BUILD/package-check/usr/bin/denial" --version
     if [[ $ANLAND_WITH_DE == 1 ]]; then
-        for file in "$runtime/desktop/native/"*; do [[ $file == *.json ]] || check_elf "$file"; done
-        for app in settings:denial-settings polkit:denial-app plugins:denial-plugin-manager; do
-            check_elf "$runtime/desktop/${app%%:*}/lib/libapp.so"
-            run "$runtime/desktop/${app%%:*}/${app#*:}" --bundle "$runtime/desktop/${app%%:*}" \
-                --engine "$runtime/flutter/lib/libflutter_engine.so" --check
+        # 0.7.7: GPUI Settings/Polkit and the plugin manager, no Flutter bundles.
+        for name in settings polkit denial-plugins; do
+            check_elf "$runtime/desktop/native/$name"
         done
-        run "$runtime/desktop/settings/denial-settings" --welcome --check
+        run "$runtime/desktop/native/settings" --welcome --check
         run "$runtime/desktop/native/denial-plugins" --help
         for file in usr/lib/systemd/user/denial-session.target usr/lib/systemd/user/denial-polkit-agent.service \
             usr/lib/systemd/user/denial-portal.service usr/share/xdg-desktop-portal/portals/denial.portal \
@@ -1218,6 +1219,8 @@ package_all() {
 
 # Declare host tools and runtime libraries explicitly: prepared-engine builds
 # also need archive tools, and deniald dlopens libpulse.so.0 for audio controls.
+# 0.7.7's tools/denial-settings builds Settings/Polkit from denial-apps with a
+# Cargo workspace of its own; its GPUI dependency needs the same toolchain.
 build_deps=(base-devel cmake ninja rust python git curl jq pkgconf binutils libarchive gnupg dbus
             bash coreutils util-linux procps-ng ca-certificates glibc gcc-libs tar unzip zip xz zlib
             libpipewire libpulse libglvnd mesa libdrm libinput seatd libxkbcommon xkeyboard-config
