@@ -82,8 +82,7 @@ package() {
     if [[ $_kind == wm ]]; then
         private+=/wm
         install -dm755 "$private"
-        install -m755 "$CARGO_TARGET_DIR/release/deniald" "$CARGO_TARGET_DIR/release/denialctl" \
-            "$CARGO_TARGET_DIR/release/denial-portal" "$private/"
+        install -m755 "$CARGO_TARGET_DIR/release/deniald" "$CARGO_TARGET_DIR/release/denialctl" "$private/"
         install -m755 "$DENIAL_BUILD_DIR/native/usr/lib/libanland_denial_bridge.so" \
             "$DENIAL_BUILD_DIR/native/usr/lib/libdisplay_producer.so" "$private/"
         _bundle dart_shell "$private/shell"
@@ -94,7 +93,8 @@ package() {
         ln -s denial "$bin/denial-anland"
         ln -s ../lib/denial-anland/wm/denialctl "$bin/denialctl"
         ln -s denialctl "$bin/denial-anlandctl"
-        ln -s ../lib/denial-anland/wm/denial-portal "$bin/denial-portal"
+        # denial-portal belongs to denial-desktop (0.6.0 layout): one binary,
+        # one /usr/bin link; the WM package must not shadow it.
         install -dm755 "$pkgdir/usr/share/denial"
         printf '%s\n' "$DENIAL_VERSION" > "$pkgdir/usr/share/denial/version"
         return
@@ -119,9 +119,11 @@ package() {
     for name in settings polkit; do
         ln -s "../lib/denial-anland/desktop/native/$name" "$pkgdir/usr/lib/denial-apps/$name"
     done
-    ln -s ../lib/denial-anland/desktop/native/denial-portal "$bin/denial-portal"
-    for name in settings polkit denial-plugins; do
-        ln -s "../lib/denial-anland/desktop/native/$name" "$bin/denial-$name"
+    # The launcher checks $bin/denial-{settings,polkit-agent,portal,plugins};
+    # keep those exact names (a "denial-$name" link for name=denial-plugins
+    # produced a doubled denial-denial-plugins and broke the full-desktop check).
+    for name in denial-portal settings polkit denial-plugins; do
+        ln -s "../lib/denial-anland/desktop/native/$name" "$bin/$name"
     done
     cat > "$bin/denial-polkit-agent" <<'EOF'
 #!/usr/bin/env bash
