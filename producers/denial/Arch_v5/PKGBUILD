@@ -112,6 +112,11 @@ package() {
     cp -a "$DENIAL_BUILD_DIR/plugin-build-kit" "$private/"
     # SDK metadata must remain readable after pacman changes ownership to root.
     chmod 644 "$private/plugin-build-kit/kit.json" 2>/dev/null || true
+    # denial-plugins locates its kit through this metadata beside the real
+    # binary (canonicalize follows the /usr/bin symlink into native/). The
+    # paths are relative to that folder. 0.6.0 shipped the same file.
+    printf '%s\n' '{"schema":1,"buildKit":"../plugin-build-kit","denialctl":"../../wm/denialctl"}' \
+        > "$private/native/denial-plugins.installation.json"
     # Upstream's layout keeps the Settings binaries under /usr/lib/denial-apps
     # and the plugin kit under /usr/lib/denial; the launcher and control tools
     # stay in /usr/bin with the same names the shell and containers call.
@@ -135,6 +140,17 @@ EOF
         "$pkgdir/usr/share/applications/org.denialwm.Settings.desktop"
     install -Dm644 "$DENIAL_SOURCE_TREE/settings/org.denialwm.Welcome.desktop" \
         "$pkgdir/usr/share/applications/org.denialwm.Welcome.desktop"
+    # The .desktop files reference Icon=org.denialwm.Settings; ship the icon
+    # from the denial-apps checkout the build used (settings.source-root is
+    # what upstream's staging reads it from).
+    local settings_sources="$DENIAL_BUILD_DIR/settings-target/release/settings.source-root"
+    if [[ -r $settings_sources ]]; then
+        read -r settings_sources < "$settings_sources"
+        install -Dm644 "$settings_sources/denial-apps/apps/settings/org.denialwm.Settings.png" \
+            "$pkgdir/usr/share/icons/hicolor/512x512/apps/org.denialwm.Settings.png"
+    else
+        echo 'warning: settings.source-root missing; no hicolor icon shipped' >&2
+    fi
     # Register integration, but never enable/start/restart services during packaging
     # or installation. The compositor activates the session after its first frame.
     install -Dm644 "$DENIAL_SOURCE_TREE/packaging/denial-session.target" \
