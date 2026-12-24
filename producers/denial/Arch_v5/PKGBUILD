@@ -127,9 +127,13 @@ package() {
     # The launcher checks $bin/denial-{settings,polkit-agent,portal,plugins};
     # keep those exact names (a "denial-$name" link for name=denial-plugins
     # produced a doubled denial-denial-plugins and broke the full-desktop check).
-    for name in denial-portal settings polkit denial-plugins; do
+    # settings/polkit are the binary names, not the command names: the commands
+    # are denial-settings and the polkit wrapper below, and a bare /usr/bin/polkit
+    # would clash with polkitd.
+    for name in denial-portal settings denial-plugins; do
         ln -s "../lib/denial-anland/desktop/native/$name" "$bin/$name"
     done
+    ln -s ../lib/denial-anland/desktop/native/settings "$bin/denial-settings"
     cat > "$bin/denial-polkit-agent" <<'EOF'
 #!/usr/bin/env bash
 base=/usr/lib/denial-anland/desktop/native
