@@ -2,7 +2,7 @@
 # Arch Linux ARM: one entry builds/reuses Flutter, then Denial and desktop packages.
 # Usage: [ANLAND_WITH_DEPS=1] [ANLAND_ENGINE_MODE=auto|build|prepared] bash build.sh [--noconfirm]
 # Cache: WORKDIR / DENIAL_CACHE; packages: ARTIFACTS_DIR (default $WORKDIR/packages).
-# auto verifies prepared inputs or builds missing ones; build selects Impeller+Ganesh/Vulkan/no-LTO/no-GTK.
+# auto verifies prepared inputs or builds missing ones; build selects Impeller+Ganesh/Vulkan/no-LTO.
 # prepared never compiles an engine; ANLAND_OFFLINE=1 requires synchronized source/dependency caches.
 # ANLAND_WITH_DE=0 omits desktop; JOBS=2 limits builds; ANLAND_INSTALL=1 explicitly installs packages.
 # Only finished native packages are emitted; no desktop is started/restarted.
@@ -159,7 +159,7 @@ ANLAND_OFFLINE=${ANLAND_OFFLINE:-0}
 ANLAND_INSTALL=${ANLAND_INSTALL:-0}
 ANLAND_ENGINE_MODE=${ANLAND_ENGINE_MODE:-auto}
 case $ANLAND_ENGINE_MODE in auto|build|prepared) ;; *) die 'ANLAND_ENGINE_MODE must be auto, build or prepared' ;; esac
-ENGINE_POLICY='release-arm64-impeller-ganesh-vulkan-nolto-no-gtk-shadow-opacity-v3'
+ENGINE_POLICY='release-arm64-impeller-ganesh-vulkan-nolto-gtk-artifacts-shadow-opacity-v4'
 for flag in ANLAND_WITH_DE ANLAND_WITH_DEPS ANLAND_OFFLINE ANLAND_INSTALL; do
     [[ ${!flag} == 0 || ${!flag} == 1 ]] || die "$flag must be 0 or 1"
 done
@@ -649,8 +649,11 @@ engine_inputs_ready() {
         [[ -x $directory/$file ]] || return 1
     done
     # 0.7.7's Flutter fork dropped tools/const_finder: no snapshot to check.
+    # The kit copies the GTK runner artifacts too (upstream COMPILER_INPUTS),
+    # even though Denial's own embedder never loads them.
     for file in libflutter_engine.so icudtl.dat args.gn gen/dart-pkg/sky_engine/pubspec.yaml \
-                flutter_patched_sdk/platform_strong.dill; do
+                flutter_patched_sdk/platform_strong.dill \
+                libflutter_linux_gtk.so flutter_linux/flutter_linux.h; do
         [[ -s $directory/$file ]] || return 1
     done
 }
@@ -684,7 +687,7 @@ use_engine_receipt() {
     ENGINE_VERSION=$(jq -er .package_version "$ENGINE/.anland-engine.json") || die 'missing engine package identity'
     ENGINE_SHA256=$(jq -er .engine_sha256 "$ENGINE/.anland-engine.json") || die 'missing engine hash'
     ENGINE_ICU_SHA256=$(jq -er .icu_sha256 "$ENGINE/.anland-engine.json") || die 'missing engine ICU hash'
-    DENIAL_ENGINE_POLICY='Impeller + Ganesh GLES/Vulkan, no-LTO, no-GTK'
+    DENIAL_ENGINE_POLICY='Impeller + Ganesh GLES/Vulkan, no-LTO, GTK kit artifacts'
 }
 verify_engine_symbols() {
     local exports symbol
@@ -710,11 +713,11 @@ build_flutter_engine() {
         [[ -f $ENGINE/.anland-engine-policy ]] ||
             die 'unrecognized engine output preserved; build receipt is required'
         if [[ $(cat "$ENGINE/.anland-engine-policy") != "$identity" ]]; then
-            # Permit only the exact recorded v2 cache to migrate to v3 in place;
+            # Permit only the exact recorded v3 cache to migrate to v4 in place;
             # source and build files stay in the unique existing working copy.
             local previous_identity
             previous_identity=$({
-                printf '%s\n' 'release-arm64-impeller-ganesh-vulkan-nolto-no-gtk-v2' "$FLUTTER_REV"
+                printf '%s\n' 'release-arm64-impeller-ganesh-vulkan-nolto-no-gtk-shadow-opacity-v3' "$FLUTTER_REV"
                 sha256sum "$ENGINE_SOURCES" | awk '{print $1}'
             } | sha256sum | awk '{print $1}') || die 'cannot identify previous engine policy'
             [[ $(cat "$ENGINE/.anland-engine-policy") == "$previous_identity" ]] ||
@@ -727,7 +730,7 @@ build_flutter_engine() {
             in_dir "$ENGINE" sha256sum --check --status .anland-engine.SHA256SUMS
         fi
     fi
-    log 'Build current Flutter release engine and AOT tools (Impeller+Ganesh/Vulkan/no-LTO/no-GTK)'
+    log 'Build current Flutter release engine and AOT tools (Impeller+Ganesh/Vulkan/no-LTO, GTK kit artifacts)'
     # Keep this a simple command: an OR-list would disable errexit in its isolated subshell.
     prepare_engine_sources
     rc=$?
@@ -737,11 +740,11 @@ build_flutter_engine() {
     in_dir "$generated_source" env PATH="$checkout_depot/.cipd_bin:$checkout_depot:$PATH" \
         DEPOT_TOOLS_UPDATE=0 VPYTHON_VIRTUALENV_ROOT="$WORKDIR/engine/vpython" \
         ./flutter/tools/gn --linux --linux-cpu=arm64 --runtime-mode=release --enable-fontconfig \
-        --no-lto --disable-desktop-embeddings --gn-args=shell_enable_vulkan=true \
+        --no-lto --gn-args=shell_enable_vulkan=true \
         --gn-args=test_enable_vulkan=false --gn-args=skia_use_vulkan=true \
         --gn-args=slimpeller=false --gn-args=skia_enable_ganesh=true --gn-args=skia_enable_graphite=false \
         --out-dir="$engine_build" --target-dir="$target"
-    for policy in enable_lto:false enable_desktop_embeddings:false shell_enable_vulkan:true skia_use_vulkan:true \
+    for policy in enable_lto:false enable_desktop_embeddings:true shell_enable_vulkan:true skia_use_vulkan:true \
                   test_enable_vulkan:false slimpeller:false skia_enable_ganesh:true skia_enable_graphite:false host_cpu:arm64; do
         expected=${policy#*:}
         actual=$(awk -v key="${policy%%:*}" '$1 == key && $2 == "=" {value=$3} END {gsub(/"/, "", value); print value}' "$ENGINE/args.gn") ||
@@ -755,7 +758,9 @@ build_flutter_engine() {
         VPYTHON_VIRTUALENV_ROOT="$WORKDIR/engine/vpython" "$native_ninja" -C "$ENGINE" -j "$JOBS" \
         libflutter_engine.so dart_sdk flutter/sky/packages/sky_engine:sky_engine \
         flutter_patched_sdk/platform_strong.dill gen_snapshot \
-        flutter/tools/font_subset:font_subset flutter/impeller/compiler:impellerc
+        flutter/shell/platform/linux:publish_headers_linux \
+        flutter/tools/font_subset:font_subset flutter/impeller/compiler:impellerc \
+        libflutter_linux_gtk.so
     engine_inputs_ready "$ENGINE" || die 'incomplete newly built engine/SDK'
     verify_engine_symbols
     check_elf "$ENGINE/libflutter_engine.so"
@@ -764,10 +769,11 @@ build_flutter_engine() {
     # Put a monotonic feature revision before the content hash: hash-only
     # versions may sort lower than the previous unpatched engine in APT.
     ENGINE_VERSION="${FLUTTER_VERSION//-/.}.r1.g${FLUTTER_REV:0:12}.vknolto.ganesh.shadowopacity1.h${ENGINE_SHA256:0:12}-1"
-    DENIAL_ENGINE_POLICY='Impeller + Ganesh GLES/Vulkan, no-LTO, no-GTK'
+    DENIAL_ENGINE_POLICY='Impeller + Ganesh GLES/Vulkan, no-LTO, GTK kit artifacts'
     # New policy uses a content-derived package identity.
     in_dir "$ENGINE" sha256sum libflutter_engine.so icudtl.dat args.gn dart-sdk/bin/dart gen_snapshot font-subset impellerc \
         gen/dart-pkg/sky_engine/pubspec.yaml flutter_patched_sdk/platform_strong.dill \
+        libflutter_linux_gtk.so flutter_linux/flutter_linux.h \
         > "$ENGINE/.anland-engine.SHA256SUMS" || die 'cannot record engine/tool checksums'
     run jq -n --arg identity "$identity" --arg policy "$ENGINE_POLICY" --arg version "$ENGINE_VERSION" \
         --arg engine "$ENGINE_SHA256" --arg icu "$ENGINE_ICU_SHA256" --arg flutter "$FLUTTER_REV" \
@@ -873,7 +879,7 @@ def main():
     config.pop('pubCache', None)
     config_text = json.dumps(config, indent=2) + '\n'
     marker = {
-        'schema': 1, 'policy': 'linux-embedder-assets-no-gtk-v1',
+        'schema': 1, 'policy': 'linux-embedder-assets-no-gtk-unpack-v2',
         'flutter_root': str(flutter), 'flutter_revision': args.flutter_revision,
         'helper_sha256': args.adapter_identity,
         'source_linux_sha256': digest(linux_source.encode()),
@@ -1068,9 +1074,11 @@ build_desktop() {
     for name in LICENSE.flutter LICENSE.third_party; do
         run install -m644 "$SOURCE/prebuilt/flutter-engine/linux-arm64-release/$name" "$release/$name"
     done
-    # The relocatable plugin tool must use the same no-GTK asset target: run
-    # the adapter's copy (its COMPILER_INPUTS omit the GTK runner artifacts),
-    # not the unmodified source tree script.
+    # The relocatable plugin tool must use the same non-GTK asset target: run
+    # the adapter's copy (its linux.dart drops the GTK runner unpack), not the
+    # unmodified source tree script. The kit still carries the engine's GTK
+    # runner artifacts: upstream's COMPILER_INPUTS list requires them and the
+    # engine build produces them.
     run python3 "$FLUTTER_EMBEDDER/prepare-denial-plugin-kit" --source-root "$input" --source-revision "$DENIAL_REV" \
         --flutter-root "$FLUTTER_EMBEDDER" --flutter-revision "$FLUTTER_REV" --engine-root "$(dirname -- "$(dirname -- "$ENGINE")")" \
         --engine-source-root "$FLUTTER/engine" --engine-target "${ENGINE##*/}" --platform linux-arm64 --output "$BUILD/plugin-build-kit"
