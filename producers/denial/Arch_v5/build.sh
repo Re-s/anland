@@ -1068,8 +1068,10 @@ build_desktop() {
     for name in LICENSE.flutter LICENSE.third_party; do
         run install -m644 "$SOURCE/prebuilt/flutter-engine/linux-arm64-release/$name" "$release/$name"
     done
-    # The relocatable plugin tool must use the same no-GTK asset target.
-    run python3 "$SOURCE/tools/prepare-denial-plugin-kit" --source-root "$input" --source-revision "$DENIAL_REV" \
+    # The relocatable plugin tool must use the same no-GTK asset target: run
+    # the adapter's copy (its COMPILER_INPUTS omit the GTK runner artifacts),
+    # not the unmodified source tree script.
+    run python3 "$FLUTTER_EMBEDDER/prepare-denial-plugin-kit" --source-root "$input" --source-revision "$DENIAL_REV" \
         --flutter-root "$FLUTTER_EMBEDDER" --flutter-revision "$FLUTTER_REV" --engine-root "$(dirname -- "$(dirname -- "$ENGINE")")" \
         --engine-source-root "$FLUTTER/engine" --engine-target "${ENGINE##*/}" --platform linux-arm64 --output "$BUILD/plugin-build-kit"
 }
