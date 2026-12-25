@@ -114,8 +114,25 @@ package() {
     chmod 644 "$private/plugin-build-kit/kit.json" 2>/dev/null || true
     # denial-plugins locates its kit through this metadata beside the real
     # binary (canonicalize follows the /usr/bin symlink into native/). The
-    # paths are relative to that folder. 0.6.0 shipped the same file.
-    printf '%s\n' '{"schema":1,"buildKit":"../plugin-build-kit","denialctl":"../../wm/denialctl"}' \
+    # paths are relative to that folder. 0.6.0 shipped the same file; the
+    # Dart SDK is the engine's own (the kit compiles with it), staged the
+    # way upstream's stage-denial-plugin-manager stages it.
+    local dart_sdk="$private/dart-sdk"
+    if [[ -d $DENIAL_ENGINE_DIR/dart-sdk ]]; then
+        install -d -m 0755 "$dart_sdk"
+        tar -C "$DENIAL_ENGINE_DIR/dart-sdk" \
+            --exclude='lib/_internal/dart2*.dill' \
+            --exclude='lib/_internal/ddc_*.dill' -cf - \
+            LICENSE version revision lib \
+            bin/dart bin/dartvm bin/dartaotruntime \
+            bin/snapshots/analysis_server_aot.dart.snapshot \
+            bin/snapshots/dartdev_aot.dart.snapshot \
+            bin/snapshots/frontend_server_aot.dart.snapshot \
+            bin/snapshots/kernel-service.dart.snapshot \
+            | tar -C "$dart_sdk" --no-same-owner -xf -
+        chmod -R u=rwX,go=rX "$dart_sdk"
+    fi
+    printf '%s\n' '{"schema":1,"buildKit":"../plugin-build-kit","dart":"../dart-sdk/bin/dart","denialctl":"../../wm/denialctl"}' \
         > "$private/native/denial-plugins.installation.json"
     # Upstream's layout keeps the Settings binaries under /usr/lib/denial-apps
     # and the plugin kit under /usr/lib/denial; the launcher and control tools
