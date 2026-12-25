@@ -130,7 +130,7 @@ package() {
     # settings/polkit are the binary names, not the command names: the commands
     # are denial-settings and the polkit wrapper below, and a bare /usr/bin/polkit
     # would clash with polkitd.
-    for name in denial-portal settings denial-plugins; do
+    for name in denial-portal denial-plugins; do
         ln -s "../lib/denial-anland/desktop/native/$name" "$bin/$name"
     done
     ln -s ../lib/denial-anland/desktop/native/settings "$bin/denial-settings"
